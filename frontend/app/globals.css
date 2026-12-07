@@ -1,0 +1,1 @@
+@tailwind base;@tailwind components;@tailwind utilities; *{box-sizing:border-box} body{margin:0;background:#080b12;color:#e8ebf3;font-family:Arial,sans-serif} button,input{font:inherit}
