@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from docx import Document
 import psycopg
+from pgvector import Vector
 from pgvector.psycopg import register_vector
 from openai import OpenAI
 from .ingestion import extract, chunks
@@ -61,7 +62,7 @@ async def upload(file:UploadFile=File(...)):
                 cur.execute("INSERT INTO documents(filename,content_type) VALUES(%s,%s) RETURNING id",(name,file.content_type))
                 did=cur.fetchone()[0]
                 for i,((page,content),vector) in enumerate(zip(parts,vectors)):
-                    cur.execute("INSERT INTO chunks(document_id,chunk_index,page_number,content,embedding) VALUES(%s,%s,%s,%s,%s)",(did,i,page,content,vector))
+                    cur.execute("INSERT INTO chunks(document_id,chunk_index,page_number,content,embedding) VALUES(%s,%s,%s,%s,%s)",(did,i,page,content,Vector(vector)))
             c.commit()
         return {"id":did,"filename":name,"chunks":len(parts),"status":"indexed"}
     except ValueError as e: raise HTTPException(400,str(e))
@@ -87,7 +88,7 @@ class Chat(BaseModel):
 @app.post("/api/chat")
 def chat(body:Chat):
     if len(body.question)>4000: raise HTTPException(400,"Question too long")
-    qvec=embed([body.question])[0]
+    qvec=Vector(embed([body.question])[0])
     sql="""WITH sem AS (SELECT id,row_number() OVER(ORDER BY embedding <=> %s::vector) r,1-(embedding <=> %s::vector) sim FROM chunks ORDER BY embedding <=> %s::vector LIMIT 24), lex AS (SELECT id,row_number() OVER(ORDER BY ts_rank_cd(search_vector,plainto_tsquery('english',%s)) DESC) r FROM chunks WHERE search_vector @@ plainto_tsquery('english',%s) ORDER BY ts_rank_cd(search_vector,plainto_tsquery('english',%s)) DESC LIMIT 24), fused AS (SELECT id,sum(score) score FROM (SELECT id,1.0/(60+r) score FROM sem UNION ALL SELECT id,1.0/(60+r) score FROM lex) z GROUP BY id ORDER BY score DESC LIMIT 8) SELECT ch.id,d.id,d.filename,ch.page_number,ch.content,coalesce(sem.sim,0) FROM fused f JOIN chunks ch ON ch.id=f.id JOIN documents d ON d.id=ch.document_id LEFT JOIN sem ON sem.id=ch.id ORDER BY f.score DESC"""
     with db() as c: rows=c.execute(sql,(qvec,qvec,qvec,body.question,body.question,body.question)).fetchall()
     if not rows or max(float(r[5]) for r in rows)<0.25: return {"answer":"I couldn't find sufficiently relevant information in your uploaded documents.","sources":[],"insufficient_evidence":True}
