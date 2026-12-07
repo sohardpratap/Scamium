@@ -1,0 +1,1 @@
+import "./globals.css"; export const metadata={title:"Scamium — Document AI",description:"Ask questions grounded in your documents."}; export default function RootLayout({children}:{children:React.ReactNode}){return <html lang="en"><body>{children}</body></html>}
